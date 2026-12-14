@@ -43,17 +43,25 @@ const P = {
   edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
   music: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
   dl: '<path d="M12 4v11M8 11l4 4 4-4M5 20h14"/>', ul: '<path d="M12 15V4M8 8l4-4 4 4M5 20h14"/>',
+  note: '<path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/><path d="M9 10l10-2"/>',
   refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/>',
 };
 const ic = (n, c = '') => `<svg class="i ${c}" viewBox="0 0 24 24" aria-hidden="true">${P[n] || ''}</svg>`;
 
 /* ---------- datos ---------- */
 const KEY = 'atril.data';
-const DEF_PREFS = { cols: 'auto', labels: true, notes: true, credit: true };
+const DEF_PREFS = { cols: 'auto', labels: false, notes: true };
 let DB = loadDB();
 function loadDB() {
-  try { const d = JSON.parse(localStorage.getItem(KEY)); if (d && Array.isArray(d.songs)) { d.prefs = { ...DEF_PREFS, ...(d.prefs || {}) }; return d; } } catch (e) { }
-  return { songs: [], prefs: { ...DEF_PREFS } };
+  try {
+    const d = JSON.parse(localStorage.getItem(KEY));
+    if (d && Array.isArray(d.songs)) {
+      // 1.1: Verso/Estribillo ya no salen en la hoja salvo que lo actives, y el PDF va sin firma
+      if (!d.m11) { d.prefs = { ...(d.prefs || {}), labels: false }; delete d.prefs.credit; d.songs.forEach(x => { if (x.opts) { delete x.opts.labels; delete x.opts.credit; } }); d.m11 = 1; }
+      d.prefs = { ...DEF_PREFS, ...(d.prefs || {}) }; return d;
+    }
+  } catch (e) { }
+  return { songs: [], prefs: { ...DEF_PREFS }, m11: 1 };
 }
 let saveT = 0;
 function save(now) {
@@ -70,6 +78,7 @@ const optsOf = s => ({ ...DB.prefs, ...(s.opts || {}) });
 
 /* ---------- textos ---------- */
 const CHORUS = /^(estribillo|coro)/i;
+const NOTES = ['Solo de guitarra', 'Solo de piano', 'Instrumental', 'Pausa', 'Respiro', 'Break', 'Sube un tono', 'Baja la intensidad', 'A capella', 'Coros', 'Ritardando', 'Final'];
 const PRESETS = ['Intro', 'Verso', 'Pre-estribillo', 'Estribillo', 'Post-estribillo', 'Puente', 'Interludio', 'Hablado', 'Outro'];
 const norm = t => String(t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9ñ\s]/g, '').replace(/\s+/g, ' ').trim();
 
@@ -213,7 +222,7 @@ function paperLines(s) {
   const out = [];
   for (const sec of v.sections) {
     if (out.length > 8) break;
-    if (sec.kind === 'space') continue;
+    if (sec.kind !== 'text') continue;
     const c = CHORUS.test(sec.label);
     sec.text.split('\n').slice(0, 3).forEach(l => out.push(`<i class="${c ? 'c' : ''}" style="width:${30 + Math.min(65, l.length * 1.6)}%"></i>`));
   }
@@ -426,6 +435,7 @@ function cardHTML(sec, i) {
       <button class="ib" data-c="copy" aria-label="Copiar">${ic('copy')}<span>Copiar</span></button>
       <button class="ib dan" data-c="del" aria-label="Eliminar">${ic('trash')}<span>Eliminar</span></button>
       <button class="ib" data-c="more" aria-label="Más">${ic('more')}</button>`;
+  if (sec.kind === 'note') return `<div class="${cls} note"><div class="ch">${ck}<button class="grip" aria-label="Arrastrar">${ic('grip')}</button><button class="nt" data-c="note">${ic('note', 'sm')}<span>${esc(sec.text || 'Indicación')}</span></button><span class="sp"></span>${acts}</div></div>`;
   if (sec.kind === 'space') return `<div class="${cls}"><div class="ch">${ck}<button class="grip" aria-label="Arrastrar">${ic('grip')}</button><span class="lab">Espacio</span><span class="bar"></span>${acts}</div></div>`;
   const editing = ED.editing === sec.id;
   const body = editing
@@ -439,7 +449,7 @@ function renderList() {
   const L = $('#list'); if (!L) return;
   const S = secs();
   L.innerHTML = slot(0) + `<div id="cards">${S.map((s, i) => `<div class="item" data-id="${s.id}">${cardHTML(s, i)}${slot(i + 1)}</div>`).join('')}</div>`
-    + (ED.mode ? '' : `<div class="addend"><button data-e="addsec">${ic('plus', 'sm')}Sección</button><button data-e="addspace">${ic('space', 'sm')}Espacio</button></div>`);
+    + (ED.mode ? '' : `<div class="addend"><button data-e="addsec">${ic('plus', 'sm')}Sección</button><button data-e="addnote">${ic('note', 'sm')}Indicación</button><button data-e="addspace">${ic('space', 'sm')}Espacio</button></div>`);
   if (sortable) { try { sortable.destroy(); } catch (e) { } sortable = null; }
   if (window.Sortable && !ED.mode) {
     sortable = Sortable.create($('#cards'), {
@@ -545,6 +555,20 @@ function labelPicker(sec) {
   });
 }
 
+/* ---------- indicaciones (lo que no es letra) ---------- */
+function notePicker(sec, at) {
+  sheet(sec ? 'Cambiar indicación' : 'Agregar indicación', `<p class="hint">Va en la hoja como una marca, sin contar como letra.</p><div class="chips">${NOTES.map(n => `<button data-n="${n}" class="${sec && sec.text === n ? 'on' : ''}">${n}</button>`).join('')}</div>
+    <form><label class="fld"><span>Otra</span><input name="o" value="${esc(sec ? sec.text : '')}" autocomplete="off" placeholder="Ej: Solo de bajo 8 compases, entra la batería"></label><button class="btn">${sec ? 'Guardar' : 'Agregar'}</button></form>`, (b, close) => {
+    const set = t => {
+      if (!t) return; close();
+      if (sec) mutate(() => { sec.text = t; });
+      else insertAt(at, [{ id: uid(), kind: 'note', label: '', text: t }]);
+    };
+    b.addEventListener('click', e => { const n = e.target.closest('[data-n]'); if (n) set(n.dataset.n); });
+    $('form', b).onsubmit = e => { e.preventDefault(); set(e.target.o.value.trim()); };
+  });
+}
+
 /* ---------- acciones ---------- */
 function insertAt(i, items) { mutate(S => S.splice(i, 0, ...items)); }
 function selectedInOrder() { return secs().filter(s => ED.sel.has(s.id)); }
@@ -557,19 +581,22 @@ function cardAction(c, id) {
   const i = idx(id);
   if (c === 'edit') return startEdit(id);
   if (c === 'label') return labelPicker(sec);
+  if (c === 'note') return notePicker(sec);
   if (c === 'dup') { insertAt(i + 1, [copyOf(sec)]); return toast((sec.label || 'Parte') + ' duplicada'); }
   if (c === 'copy') return doCopy([sec]);
   if (c === 'del') { mutate(S => S.splice(i, 1)); return delWithUndo(1); }
   if (c === 'more') {
     const S = secs();
-    return menu(sec.kind === 'space' ? 'Espacio' : (sec.label || 'Parte'), [
-      sec.kind !== 'space' && { label: 'Editar letra', icon: 'edit', fn: () => startEdit(id) },
-      sec.kind !== 'space' && { label: 'Cambiar etiqueta', icon: 'tag', fn: () => labelPicker(sec) },
+    return menu(sec.kind === 'space' ? 'Espacio' : sec.kind === 'note' ? sec.text || 'Indicación' : (sec.label || 'Parte'), [
+      sec.kind === 'note' && { label: 'Cambiar indicación', icon: 'note', fn: () => notePicker(sec) },
+      sec.kind === 'text' && { label: 'Editar letra', icon: 'edit', fn: () => startEdit(id) },
+      sec.kind === 'text' && { label: 'Cambiar etiqueta', icon: 'tag', fn: () => labelPicker(sec) },
       { label: 'Mover a otro lugar…', icon: 'move', fn: () => { ED.sel = new Set([id]); setMode('move'); } },
       { label: 'Cortar', sub: 'La sacás de acá y la pegás donde quieras', icon: 'cut', fn: () => { CLIP = [clone(sec)]; mutate(S2 => S2.splice(i, 1)); setMode('paste'); } },
       i > 0 && { label: 'Subir', icon: 'up', fn: () => mutate(S2 => { S2.splice(i, 1); S2.splice(i - 1, 0, sec); }) },
       i < S.length - 1 && { label: 'Bajar', icon: 'down', fn: () => mutate(S2 => { S2.splice(i, 1); S2.splice(i + 1, 0, sec); }) },
-      sec.kind !== 'space' && S[i + 1] && S[i + 1].kind !== 'space' && { label: 'Unir con la siguiente', icon: 'merge', fn: () => mutate(S2 => { sec.text = (sec.text + '\n' + S2[i + 1].text).trim(); S2.splice(i + 1, 1); }) },
+      sec.kind === 'text' && S[i + 1] && S[i + 1].kind === 'text' && { label: 'Unir con la siguiente', icon: 'merge', fn: () => mutate(S2 => { sec.text = (sec.text + '\n' + S2[i + 1].text).trim(); S2.splice(i + 1, 1); }) },
+      { label: 'Agregar indicación debajo', icon: 'note', fn: () => notePicker(null, i + 1) },
       { label: 'Agregar espacio debajo', icon: 'space', fn: () => insertAt(i + 1, [{ id: uid(), kind: 'space', label: '', text: '' }]) },
       CLIP.length && { label: 'Pegar debajo', sub: CLIP.length === 1 ? (CLIP[0].label || 'Parte') : CLIP.length + ' partes', icon: 'paste', fn: () => insertAt(i + 1, CLIP.map(copyOf)) },
     ]);
@@ -587,6 +614,7 @@ function slotAction(i) {
   const blank = () => { const t = { id: uid(), kind: 'text', label: '', text: '' }; insertAt(i, [t]); startEdit(t.id); };
   menu('Agregar aquí', [
     { label: 'Parte nueva', sub: 'Escribís la letra a mano', icon: 'plus', fn: blank },
+    { label: 'Indicación', sub: 'Solo de guitarra, pausa, instrumental…', icon: 'note', fn: () => notePicker(null, i) },
     { label: 'Espacio', sub: 'Un renglón en blanco en la hoja', icon: 'space', fn: () => insertAt(i, [{ id: uid(), kind: 'space', label: '', text: '' }]) },
     CLIP.length && { label: 'Pegar', sub: CLIP.length === 1 ? (CLIP[0].label || 'Parte') + ' copiada' : CLIP.length + ' partes copiadas', icon: 'paste', fn: () => insertAt(i, CLIP.map(copyOf)) },
   ]);
@@ -600,7 +628,7 @@ function barAction(b) {
   if (b === 'merge') {
     const first = items[0], ids = new Set(items.slice(1).map(s => s.id));
     ED.mode = null;
-    mutate(S => { first.text = items.filter(s => s.kind !== 'space').map(s => s.text).join('\n'); if (first.kind === 'space') { first.kind = 'text'; } const keep = S.filter(s => !ids.has(s.id)); S.splice(0, S.length, ...keep); });
+    mutate(S => { first.text = items.filter(s => s.kind === 'text').map(s => s.text).join('\n'); first.kind = 'text'; const keep = S.filter(s => !ids.has(s.id)); S.splice(0, S.length, ...keep); });
     renderTop(); return toast('Partes unidas');
   }
   if (b === 'del') { const ids = new Set(ED.sel); ED.mode = null; mutate(S => { const keep = S.filter(s => !ids.has(s.id)); S.splice(0, S.length, ...keep); }); renderTop(); return delWithUndo(ids.size); }
@@ -640,6 +668,7 @@ document.addEventListener('click', e => {
     if (a === 'sheet') return sheetModal();
     if (a === 'addver') return addVersion();
     if (a === 'addsec') { const n = { id: uid(), kind: 'text', label: '', text: '' }; insertAt(secs().length, [n]); return startEdit(n.id); }
+    if (a === 'addnote') return notePicker(null, secs().length);
     if (a === 'addspace') return insertAt(secs().length, [{ id: uid(), kind: 'space', label: '', text: '' }]);
   }
   const item = t.closest('.item'); if (!item) return;
@@ -663,7 +692,7 @@ document.addEventListener('keydown', e => {
    HOJA A4 (misma diagramación para la vista previa y el PDF)
    ========================================================= */
 const PT = 0.352778, PW = 210, PH = 297;
-const COL = { ink: [22, 19, 28], mut: [120, 115, 132], acc: [232, 78, 50], rule: [226, 222, 234] };
+const COL = { ink: [22, 19, 28], mut: [120, 115, 132], acc: [232, 78, 50], rule: [226, 222, 234], note: [236, 231, 252] };
 let MEAS = null;
 function meas() { if (!MEAS && window.jspdf) MEAS = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4' }); return MEAS; }
 /* las fuentes del PDF no tienen emojis ni algunos símbolos: se cambian por equivalentes */
@@ -682,7 +711,7 @@ function layout(s, v, o) {
 }
 function place(doc, s, v, o, cols, size, multi) {
   const pages = [[]];
-  const ML = 18, MT = 16, MB = o.credit ? 19 : 15;
+  const ML = 18, MT = 16, MB = 15;
   const MR = o.notes ? (cols === 1 ? 66 : 36) : 18, GUT = 10;
   const bodyW = PW - ML - MR, colW = (bodyW - GUT * (cols - 1)) / cols;
   const T = (pg, x, y, sz, txt, b, c) => pages[pg].push({ t: 'x', x, y, s: sz, v: txt, b, c });
@@ -705,6 +734,19 @@ function place(doc, s, v, o, cols, size, multi) {
   doc.setFont('helvetica', 'normal'); doc.setFontSize(size);
   for (const sec of v.sections) {
     if (sec.kind === 'space') { if (y > top) y += lh; continue; }
+    if (sec.kind === 'note') {
+      if (!sec.text.trim()) continue;
+      const nz = Math.max(7, size * 0.82), txt = pdfText(sec.text.trim());
+      doc.setFont('helvetica', 'italic'); doc.setFontSize(nz);
+      const tw = Math.min(doc.getTextWidth(txt), colW - 8);
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(size);
+      const bh = nz * PT * 1.9, h = bh + gap * 0.4;
+      if (y > top + 0.01 && y + h > bottom) { if (!next()) return null; }
+      pages[pg].push({ t: 'rr', x, y: y + gap * 0.2, w: tw + 8.5, h: bh, c: 'note' });
+      pages[pg].push({ t: 'x', x: x + 4.2, y: y + gap * 0.2 + bh / 2 + nz * PT * 0.34, s: nz, v: txt, b: 0, it: 1, c: 'ink' });
+      y += h + gap; continue;
+    }
+    if (sec.kind !== 'text') continue;
     const raw = sec.text.replace(/\s+$/, '');
     if (!raw.trim() && !sec.label) continue;
     // si un renglón no entra en el ancho, sigue abajo con sangría
@@ -713,7 +755,7 @@ function place(doc, s, v, o, cols, size, multi) {
     const h = (label ? labH : 0) + lines.length * lh;
     if (y > top + 0.01 && y + Math.min(h, (label ? labH : 0) + lh * 2) > bottom) { if (!next()) return null; }
     else if (y > top + 0.01 && y + h > bottom && h <= bottom - top) { if (!next()) return null; }
-    const cho = CHORUS.test(sec.label || '');
+    const cho = o.labels && CHORUS.test(sec.label || '');
     let y0 = y;
     if (label) { T(pg, x, y + lab * PT * 0.8, lab, label.toUpperCase(), 1, cho ? 'acc' : 'mut'); y += labH; }
     for (const ln of lines) {
@@ -727,26 +769,28 @@ function place(doc, s, v, o, cols, size, multi) {
     if (cho) pages[pg].push({ t: 'r', x: x - 3.6, y: y0 + 0.6, w: 0.9, h: y - y0 - 1.6, c: 'acc' });
     y += gap;
   }
-  if (o.credit || pages.length > 1) pages.forEach((p, i) => {
-    if (o.credit) p.push({ t: 'x', x: ML, y: PH - 9, s: 7.5, v: 'Atril  ·  Facundo Burgos  ·  @facuuuburgos', b: 0, c: 'mut' });
+  if (pages.length > 1) pages.forEach((p, i) => {
     if (pages.length > 1) p.push({ t: 'x', x: PW - 18, y: PH - 9, s: 7.5, v: (i + 1) + ' / ' + pages.length, b: 0, c: 'mut', r: 1 });
   });
   return { pages, cols, size, multi: pages.length > 1 };
 }
 const rgb = c => `rgb(${COL[c].join(',')})`;
 function svgPage(ops) {
-  return `<svg viewBox="0 0 ${PW} ${PH}" xmlns="http://www.w3.org/2000/svg"><rect width="${PW}" height="${PH}" fill="#fff"/>` + ops.map(o => o.t === 'r'
+  return `<svg viewBox="0 0 ${PW} ${PH}" xmlns="http://www.w3.org/2000/svg"><rect width="${PW}" height="${PH}" fill="#fff"/>` + ops.map(o => o.t === 'rr'
+    ? `<rect x="${o.x.toFixed(2)}" y="${o.y.toFixed(2)}" width="${o.w.toFixed(2)}" height="${o.h.toFixed(2)}" rx="${(o.h / 2).toFixed(2)}" fill="${rgb(o.c)}"/>`
+    : o.t === 'r'
     ? `<rect x="${o.x.toFixed(2)}" y="${o.y.toFixed(2)}" width="${o.w.toFixed(2)}" height="${Math.max(0.2, o.h).toFixed(2)}" rx="${o.w > 2 ? 0 : 0.45}" fill="${rgb(o.c)}"/>`
-    : `<text x="${o.x.toFixed(2)}" y="${o.y.toFixed(2)}" font-size="${(o.s * PT).toFixed(3)}" font-family="Helvetica, Arial, sans-serif" font-weight="${o.b ? 700 : 400}" fill="${rgb(o.c)}"${o.r ? ' text-anchor="end"' : ''}${o.b && o.s < 9 ? ' letter-spacing="0.25"' : ''} xml:space="preserve">${esc(o.v)}</text>`).join('') + '</svg>';
+    : `<text x="${o.x.toFixed(2)}" y="${o.y.toFixed(2)}" font-size="${(o.s * PT).toFixed(3)}" font-family="Helvetica, Arial, sans-serif" font-weight="${o.b ? 700 : 400}"${o.it ? ' font-style="italic"' : ''} fill="${rgb(o.c)}"${o.r ? ' text-anchor="end"' : ''}${o.b && o.s < 9 ? ' letter-spacing="0.25"' : ''} xml:space="preserve">${esc(o.v)}</text>`).join('') + '</svg>';
 }
 function makePDF(s, v, L) {
   const doc = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4', compress: true });
-  doc.setProperties({ title: [s.title, s.artist].filter(Boolean).join(' - '), author: 'Atril', creator: 'Atril · @facuuuburgos' });
+  doc.setProperties({ title: [s.title, s.artist].filter(Boolean).join(' - '), author: 'Atril', creator: 'Atril' });
   L.pages.forEach((ops, i) => {
     if (i) doc.addPage();
     for (const o of ops) {
+      if (o.t === 'rr') { doc.setFillColor(...COL[o.c]); doc.roundedRect(o.x, o.y, o.w, o.h, o.h / 2, o.h / 2, 'F'); continue; }
       if (o.t === 'r') { doc.setFillColor(...COL[o.c]); doc.rect(o.x, o.y, o.w, Math.max(0.2, o.h), 'F'); continue; }
-      doc.setFont('helvetica', o.b ? 'bold' : 'normal'); doc.setFontSize(o.s); doc.setTextColor(...COL[o.c]);
+      doc.setFont('helvetica', o.b ? 'bold' : o.it ? 'italic' : 'normal'); doc.setFontSize(o.s); doc.setTextColor(...COL[o.c]);
       const opt = {}; if (o.r) opt.align = 'right'; if (o.b && o.s < 9) opt.charSpace = 0.25;
       doc.text(o.v, o.x, o.y, opt);
     }
@@ -763,7 +807,7 @@ function renderPrev(box) {
   const tg = (k, t) => `<button class="tg ${o[k] ? 'on' : ''}" data-o="${k}"><i>${o[k] ? ic('check', 'sm') : ''}</i>${t}</button>`;
   const info = !L ? 'Cargando…' : L.multi ? `No entra en una hoja: quedó en ${L.pages.length} (${String(L.size).replace('.', ',')} pt)` : `Entra en una hoja · ${L.cols === 1 ? '1 columna' : '2 columnas'} · letra de ${String(L.size).replace('.', ',')} pt${L.noNotes ? ' · sin margen para notas, para que entre' : ''}`;
   box.innerHTML = `<div class="popts"><div class="seg">${[['auto', 'Auto'], ['1', '1 col'], ['2', '2 col']].map(([k, t]) => `<button data-col="${k}" class="${o.cols === k ? 'on' : ''}">${t}</button>`).join('')}</div>
-    ${tg('labels', 'Etiquetas')}${tg('notes', 'Margen para notas')}${tg('credit', 'Mi firma')}</div>
+    ${tg('labels', 'Mostrar Verso, Estribillo…')}${tg('notes', 'Margen para notas')}</div>
     ${L ? L.pages.map(p => `<div class="sheet" style="margin-bottom:12px">${svgPage(p)}</div>`).join('') : '<div class="sheet"></div>'}
     <div class="pinfo"><span class="dot ${L && L.multi ? 'w' : ''}"></span>${info}</div>
     <button class="share" data-share>${ic('share')}Compartir PDF</button>

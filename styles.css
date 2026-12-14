@@ -184,3 +184,9 @@ svg.i.sm{width:18px;height:18px}
 .toast button{height:36px;padding:0 12px;border-radius:10px;background:color-mix(in srgb,var(--bg) 18%,transparent);color:var(--acc);font-weight:700}
 .toast.solo{padding-right:16px}
 @keyframes tin{from{opacity:0;transform:translateY(-8px)}}
+
+/* indicaciones */
+.card.note{background:var(--lil2);box-shadow:none;border:2px dashed var(--lil)}
+.card.note.sel{border:2px solid var(--acc)}
+.nt{height:44px;border-radius:12px;padding:0 14px;background:var(--card);font-weight:600;font-style:italic;display:inline-flex;align-items:center;gap:8px;max-width:52%;overflow:hidden;white-space:nowrap}
+.nt span{overflow:hidden;text-overflow:ellipsis}

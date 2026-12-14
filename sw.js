@@ -1,7 +1,7 @@
 // Permite que Atril funcione sin internet y se actualice sola.
 // Los archivos de la app se buscan primero en internet (así siempre tenés la última versión subida a GitHub);
 // sin conexión, o si tarda más de 4 segundos, se usa la copia guardada en el iPad.
-const CACHE = 'atril-v1';
+const CACHE = 'atril-v2';
 const ASSETS = ['./', './index.html', './styles.css', './app.js', './manifest.json', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
