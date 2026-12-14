@@ -704,12 +704,14 @@ function layout(s, v, o) {
   if (o.cols !== '2') for (let z = 15; z >= 11; z -= 0.5) cand.push([1, z]);
   if (o.cols === '1') for (let z = 10.5; z >= 8; z -= 0.5) cand.push([1, z]);
   if (o.cols !== '1') for (let z = o.cols === '2' ? 14 : 12.5; z >= 8; z -= 0.5) cand.push([2, z]);
+  // primero busca un tamaño donde ningún renglón se parta en dos; si no hay, acepta partir alguno
+  for (const [c, z] of cand) { const r = place(doc, s, v, o, c, z, false, true); if (r) return r; }
   for (const [c, z] of cand) { const r = place(doc, s, v, o, c, z, false); if (r) return r; }
   // si no entra, primero se achica el margen para notas antes de pasar a dos hojas
   if (o.notes) for (const [c, z] of cand.filter(x => x[1] <= 11)) { const r = place(doc, s, v, { ...o, notes: false }, c, z, false); if (r) { r.noNotes = true; return r; } }
   return place(doc, s, v, o, o.cols === '1' ? 1 : 2, 9.5, true);
 }
-function place(doc, s, v, o, cols, size, multi) {
+function place(doc, s, v, o, cols, size, multi, noWrap) {
   const pages = [[]];
   const ML = 18, MT = 16, MB = 15;
   const MR = o.notes ? (cols === 1 ? 66 : 36) : 18, GUT = 10;
@@ -749,8 +751,9 @@ function place(doc, s, v, o, cols, size, multi) {
     if (sec.kind !== 'text') continue;
     const raw = sec.text.replace(/\s+$/, '');
     if (!raw.trim() && !sec.label) continue;
-    // si un renglón no entra en el ancho, sigue abajo con sangría
-    const lines = raw.split('\n').flatMap(l => l.trim() ? doc.splitTextToSize(pdfText(l.trim()), colW - 4).map((t, k) => ({ t, k })) : [{ t: '', k: 0 }]);
+    // si un renglón no entra en el ancho, sigue en el renglón de abajo (sin sangría)
+    const lines = raw.split('\n').flatMap(l => l.trim() ? doc.splitTextToSize(pdfText(l.trim()), colW).map((t, k) => ({ t, k })) : [{ t: '', k: 0 }]);
+    if (noWrap && lines.some(l => l.k)) return null;
     const label = o.labels && sec.label ? pdfText(sec.label) : '';
     const h = (label ? labH : 0) + lines.length * lh;
     if (y > top + 0.01 && y + Math.min(h, (label ? labH : 0) + lh * 2) > bottom) { if (!next()) return null; }
@@ -763,7 +766,7 @@ function place(doc, s, v, o, cols, size, multi) {
         if (cho) pages[pg].push({ t: 'r', x: x - 3.6, y: y0 + 0.6, w: 0.9, h: y - y0 - 1.6, c: 'acc' });
         if (!next()) return null; y0 = y;
       }
-      if (ln.t) T(pg, x + (ln.k ? 4 : 0), y + size * PT * 0.8, size, ln.t, 0, 'ink');
+      if (ln.t) T(pg, x, y + size * PT * 0.8, size, ln.t, 0, 'ink');
       y += lh;
     }
     if (cho) pages[pg].push({ t: 'r', x: x - 3.6, y: y0 + 0.6, w: 0.9, h: y - y0 - 1.6, c: 'acc' });
